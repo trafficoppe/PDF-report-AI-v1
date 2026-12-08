@@ -16,12 +16,12 @@ function convertDriveUrl(url) {
   return url;
 }
 
-async function fetchReportCsv(url) {
+async function fetchReportCsv(url, skipEmptyLines = false) {
   const res = await fetch(url);
   if (!res.ok) throw new Error('csv-http');
   const body = await res.text();
   if (!body.trim() || /^\s*</.test(body)) throw new Error('csv-format');
-  const parsed = Papa.parse(body, { delimiter: ',', skipEmptyLines: 'greedy' });
+  const parsed = Papa.parse(body, { delimiter: ',', skipEmptyLines });
   if (parsed.errors.length) throw new Error('csv-parse');
   return parsed.data;
 }
@@ -41,7 +41,7 @@ async function loadData() {
   syncReportPrintButton();
   try {
     const [rows, shifts, people] = await Promise.all([
-      fetchReportCsv(INCIDENT_URL),
+      fetchReportCsv(INCIDENT_URL, 'greedy'),
       fetchReportCsv(SCHEDULE_URL),
       fetchReportCsv(OFFICER_URL)
     ]);
