@@ -63,10 +63,14 @@ async function open({ incident, state, parserError = false, schedule = [['08/12/
     alert: m => alerts.push(m),
     INCIDENT_URL: '/incidents?gid=' + I, SCHEDULE_URL: '/schedule', OFFICER_URL: '/officer', TRAFFIC_URL: '/traffic',
     // Inject fixture rows only for the loader's local CSV calls; skip legacy unrelated download=true callbacks.
-    Papa: { parse: (body, opts) => opts.download ? null : ({
-      errors: body === 'INCIDENT_CSV' && parserError ? [{ type: 'Quotes' }] : [],
-      data: body === 'INCIDENT_CSV' ? incident : (body === 'SCHEDULE_CSV' ? schedule : [['ชื่อ-สกุล']])
-    }) },
+    Papa: { parse: (body, opts) => {
+      if (opts.download) return null;
+      const rows = body === 'INCIDENT_CSV' ? incident : (body === 'SCHEDULE_CSV' ? schedule : [['ชื่อ-สกุล']]);
+      return {
+        errors: body === 'INCIDENT_CSV' && parserError ? [{ type: 'Quotes' }] : [],
+        data: opts.skipEmptyLines === 'greedy' ? rows.filter(row => row.some(cell => String(cell).trim())) : rows
+      };
+    } },
     fetch: async u => ({
       ok: u.includes('incidents') ? state !== 'http' : true,
       text: async () => u.includes('incidents') ? ({ login: '<html>Login</html>', empty: '', ok: 'INCIDENT_CSV' }[state || 'ok'])
@@ -184,3 +188,24 @@ for (const [scenario, args] of [
     assert.equal(app.prints(), 0);
   });
 }
+
+
+test('Blank roster separator preserves all names at fixed rows, while incident blank rows are ignored', async () => {
+  const schedule = [
+    ['08/12/2026', 'เช้า', 'บ่าย', 'ดึก', 'หยุด', ''],
+    ['09/12/2026', 'เช้า', 'บ่าย', 'ดึก', 'หยุด', ''],
+    ['10/12/2026', 'เช้า', 'บ่าย', 'ดึก', 'หยุด', ''],
+    ['', '', '', '', '', ''],
+    ['', 'นายสมมติ หนึ่ง', 'นายสมมติ สอง', 'นายสมมติ สาม', '', 'นายสมมติ จราจร'],
+    ['', 'นายสมมติ สี่', '', '', '', ''],
+    ['', '', '', '', '', ''],
+    ['', 'นายสมมติ ห้า', '', '', '', ''],
+    ['', 'นายสมมติ นอกช่วง', '', '', '', '']
+  ];
+  const app = await open({ incident: [LEGACY, ['   '], makeRow()], schedule });
+  assert.equal(app.button.disabled, false);
+  const roster = app.node('shiftTableBody').textContent;
+  for (const n of ['หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'จราจร']) assert.match(roster, new RegExp('นายสมมติ ' + n));
+  assert.doesNotMatch(roster, /นายสมมติ นอกช่วง/);
+  assert.equal(app.items().length, 1);
+});
