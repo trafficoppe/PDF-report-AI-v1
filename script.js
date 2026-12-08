@@ -413,6 +413,15 @@ function renderIncidentSummary(targetDateObj) {
     `;
 
     detailList.appendChild(itemDiv);
+    // ใช้แถวเดียวกับที่เพิ่งแสดงในรายงานเดิม ไม่จับคู่ด้วยการนับ DOM
+    try {
+      if (typeof window.createP11RecordedBox === 'function') {
+        const recordedBox = window.createP11RecordedBox(row, incidentsData[0]);
+        if (recordedBox) detailList.appendChild(recordedBox);
+      }
+    } catch (_) {
+      console.warn('P11 report details unavailable');
+    }
   });
 }
 
