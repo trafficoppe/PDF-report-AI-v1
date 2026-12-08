@@ -6,6 +6,7 @@
   
   <link rel="stylesheet" href="shared-page.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="p11-pdf.css?v=p11-audit-1">
   
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
   <!-- ต้องมีบรรทัดนี้สำหรับวาดกราฟครับ -->
@@ -16,7 +17,7 @@
     <h3>เครื่องมือออกรายงาน (ดึงข้อมูล 2 ชีท)</h3>
     <label for="datePicker">เลือกวันที่รายงาน: </label>
     <input type="date" id="datePicker" onchange="updateReport()" style="font-family: 'Sarabun'; font-size: 15px; padding: 5px 10px; border-radius: 4px; border: 1px solid #ccc; cursor: pointer;">
-    <button onclick="window.print()" class="print-btn">🖨️ พิมพ์ / บันทึกเป็น PDF</button>
+    <button onclick="printVerifiedReport()" class="print-btn" disabled>🖨️ พิมพ์ / บันทึกเป็น PDF</button>
   </div>
 
   <!-- ================= แผ่นที่ 1 ================= -->
@@ -205,6 +206,7 @@
   </div> <!-- สิ้นสุดแผ่นที่ 2 -->
 
   <script src="config.js"></script>
-  <script src="script.js"></script>
+  <script src="script.js?v=p11-audit-1"></script>
+  <script src="p11-pdf.js?v=p11-audit-1"></script>
 </body>
 </html>

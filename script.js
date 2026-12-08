@@ -1,4 +1,6 @@
 let incidentsData = [];
+let incidentDataReady = false;
+let reportDateReady = false;
 let scheduleData = [];
 let officerMap = {}; 
 
@@ -14,22 +16,57 @@ function convertDriveUrl(url) {
   return url;
 }
 
+async function fetchReportCsv(url, skipEmptyLines = false) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('csv-http');
+  const body = await res.text();
+  if (!body.trim() || /^\s*</.test(body)) throw new Error('csv-format');
+  const parsed = Papa.parse(body, { delimiter: ',', skipEmptyLines });
+  if (parsed.errors.length) throw new Error('csv-parse');
+  return parsed.data;
+}
+
+function syncReportPrintButton() {
+  const button = document.querySelector('.toolbar .print-btn');
+  if (button) button.disabled = !incidentDataReady || !reportDateReady;
+}
+
+function printVerifiedReport() {
+  if (incidentDataReady && reportDateReady) window.print();
+}
+
 async function loadData() {
+  incidentDataReady = false;
+  reportDateReady = false;
+  syncReportPrintButton();
   try {
-    const [incidentsRes, scheduleRes, officerRes] = await Promise.all([
-      fetch(INCIDENT_URL).then(res => res.text()),
-      fetch(SCHEDULE_URL).then(res => res.text()),
-      fetch(OFFICER_URL).then(res => res.text())
+    const [rows, shifts, people] = await Promise.all([
+      fetchReportCsv(INCIDENT_URL, 'greedy'),
+      fetchReportCsv(SCHEDULE_URL),
+      fetchReportCsv(OFFICER_URL)
     ]);
+    const headers = rows[0] || [];
+    if (cleanStr(headers[0]) !== 'วันเวลาที่บันทึก' ||
+        cleanStr(headers[14]) !== 'ประเภทเหตุการณ์' ||
+        cleanStr(headers[33]) !== 'AI สรุปรายงาน' ||
+        rows.slice(1).some(row => row.length < 34 || !parseDateString(row[0]))) {
+      throw new Error('incident-csv-schema');
+    }
 
-    incidentsData = Papa.parse(incidentsRes).data;
-    scheduleData = Papa.parse(scheduleRes).data;
-    const officerData = Papa.parse(officerRes).data;
-
-    buildOfficerMap(officerData);
+    incidentsData = rows;
+    scheduleData = shifts;
+    buildOfficerMap(people);
+    incidentDataReady = true;
     setInitialDatePickerDate();
   } catch (error) {
-    alert("เกิดข้อผิดพลาดในการโหลดข้อมูล: " + error);
+    incidentDataReady = false;
+    reportDateReady = false;
+    syncReportPrintButton();
+    document.getElementById('incidentSummaryList').innerHTML = '';
+    document.getElementById('incidentDetailSection').style.display = 'none';
+    const message = 'โหลดข้อมูลรายงานไม่สำเร็จ กรุณาเปิดหน้าใหม่ก่อนพิมพ์รายงาน';
+    document.getElementById('incidentIntroText').innerText = message;
+    alert(message);
   }
 }
 
@@ -104,6 +141,9 @@ function setInitialDatePickerDate() {
 }
 
 function updateReport() {
+  reportDateReady = false;
+  syncReportPrintButton();
+  if (!incidentDataReady) return;
   const picker = document.getElementById('datePicker');
   if (!picker.value) return;
 
@@ -136,7 +176,9 @@ function updateReport() {
   document.getElementById('reportDateText').innerText = formattedDate;
 
   renderShiftTable(scheduleRowIndex);
-  renderIncidentSummary(selectedDateObj); 
+  renderIncidentSummary(selectedDateObj);
+  reportDateReady = true;
+  syncReportPrintButton();
 }
 
 
@@ -332,7 +374,7 @@ function renderIncidentSummary(targetDateObj) {
   }
 
   if (matchedRows.length === 0) {
-    introText.innerText = "เหตุการณ์ปกติ";
+    introText.innerText = "ไม่พบรายการที่บันทึกในวันที่เลือก";
     detailSection.style.display = 'none'; // ซ่อนเฉพาะบล็อกรายละเอียดเหตุการณ์
     return;
   }
@@ -371,6 +413,15 @@ function renderIncidentSummary(targetDateObj) {
     `;
 
     detailList.appendChild(itemDiv);
+    // ใช้แถวเดียวกับที่เพิ่งแสดงในรายงานเดิม ไม่จับคู่ด้วยการนับ DOM
+    try {
+      if (typeof window.createP11RecordedBox === 'function') {
+        const recordedBox = window.createP11RecordedBox(row, incidentsData[0]);
+        if (recordedBox) detailList.appendChild(recordedBox);
+      }
+    } catch (_) {
+      console.warn('P11 report details unavailable');
+    }
   });
 }
 

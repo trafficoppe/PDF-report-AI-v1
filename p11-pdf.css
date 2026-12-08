@@ -1,0 +1,17 @@
+/* p11-pdf.css — กล่องข้อมูลที่บันทึกไว้ (แยกจากข้อความ AI) */
+.p11-recorded {
+  border: 1px solid #999;
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin: -12px 0 25px;
+  font-size: 13pt;
+  line-height: 1.45;
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+.p11-recorded-title {
+  font-weight: bold;
+  margin-bottom: 4px;
+}
+.p11-line { margin: 0; }
+.p11-label { font-weight: bold; }
