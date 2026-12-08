@@ -17,7 +17,7 @@ const NM = path.join(TESTENV, 'node_modules');
 const results = [];
 let browser;
 before(async () => { browser = await chromium.launch(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}); });
-after(async () => { await browser.close(); if (OUT) fs.writeFileSync(OUT, JSON.stringify(results, null, 2)); });
+after(async () => { if (browser) await browser.close(); if (OUT) fs.writeFileSync(OUT, JSON.stringify(results, null, 2)); });
 function run(name, fn, { p11Only = false } = {}) {
   test(name, async (t) => {
     if (p11Only && !EXPECT_P11) { results.push({ suite: 'pdf', name, status: 'SKIP', note: 'ไม่มีในโค้ดเดิม' }); t.skip(); return; }
@@ -122,7 +122,7 @@ run('แถวเก่า/ชีตยังไม่มีคอลัมน�
   assert.match(s.boxes[0], /INC-20261201-081000/);
   assert.match(s.boxes[0], /ข้อมูลตาม OPPE-01-P-11: ไม่พบข้อมูลบันทึก/);
   assert.match(s.boxes[0], /ไม่ใช่ข้อความสรุปโดย AI/);
-  assert.ok(!s.boxes[0].includes('ไม่ได้ดำเนินการ'));
+  assert.match(s.boxes[0], /ไม่ได้แปลว่าไม่ได้ดำเนินการ/);
   assert.deepEqual(blocked.filter(u => !/fonts\.(googleapis|gstatic)/.test(u)), []);
   await ctx.close();
 }, { p11Only: true });
