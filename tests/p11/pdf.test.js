@@ -6,7 +6,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require(process.env.PLAYWRIGHT || '/opt/npm-tools/node_modules/playwright');
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 
 const SITE_DIR = process.env.SITE_DIR || path.resolve(__dirname, '../..');
 const TESTENV = process.env.TESTENV || '/home/claude/p11-testenv';
@@ -16,7 +16,7 @@ const SHOTS = process.env.SHOTS || '';
 const NM = path.join(TESTENV, 'node_modules');
 const results = [];
 let browser;
-before(async () => { browser = await chromium.launch(); });
+before(async () => { browser = await chromium.launch(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}); });
 after(async () => { await browser.close(); if (OUT) fs.writeFileSync(OUT, JSON.stringify(results, null, 2)); });
 function run(name, fn, { p11Only = false } = {}) {
   test(name, async (t) => {
@@ -44,10 +44,10 @@ function incidentsCsv(withNewCols) {
   const rows = [
     pad(row('01/12/2026 08:10:00', '2026-12-01', 'รับส่งผู้ป่วย', 'INC-20261201-081000', 'ข้อความ AI แถวเก่า (สมมติ)')),
     pad(row('01/12/2026 17:30:00', '2026-12-01', 'เพลิงไหม้', 'INC-20261201-173000', 'ข้อความ AI แถวใหม่ (สมมติ)', withNewCols ? {
-      'ผลประเมินเบื้องต้น P-11': 'เข้าเกณฑ์แจ้งทันที', 'สถานะข้อมูลสาเหตุ': 'ยังไม่ทราบ', 'การดำเนินการเบื้องต้น': 'กั้นพื้นที่ <script>window.__xss=1</script>',
-      'หน่วยงานที่ประสาน': 'หน่วยดับเพลิงสมมติ', 'สถานะการคืนพื้นที่': 'คืนพื้นที่แล้ว', 'ผู้ยืนยันการคืนพื้นที่ (ตำแหน่ง/หน่วยงาน)': 'หัวหน้างานอาคาร',
-      'วันเวลาคืนพื้นที่': '2026-12-01 19:00', 'เงื่อนไขการคืนพื้นที่': 'ห้ามใช้ปลั๊กจุด A', 'สถานะการแจ้ง COSHEM': 'แจ้งแล้ว รอตอบรับ',
-      'วันเวลาแจ้ง COSHEM': '2026-12-01 17:12', 'ช่องทางแจ้ง COSHEM': 'โทรศัพท์', 'เวอร์ชันฟอร์ม P-11': 'p11-phase1-2026-12'
+      'ผลประเมินเบื้องต้น P-11': 'เข้าเกณฑ์แจ้งทันที', 'สถานะข้อมูลสาเหตุ': 'ยังไม่ทราบ', 'การดำเนินการเบื้องต้น': 'กั้นพื้นที่',
+      'หน่วยงานที่ประสาน': 'หน่วยงานเจ้าของพื้นที่', 'สถานะการคืนพื้นที่': 'คืนพื้นที่แล้ว', 'ผู้ยืนยันการคืนพื้นที่ (ตำแหน่ง/หน่วยงาน)': 'หัวหน้างาน',
+      'วันเวลาคืนพื้นที่': '2026-12-01 19:00', 'เงื่อนไขการคืนพื้นที่': 'เปิดใช้บางส่วน', 'สถานะการแจ้ง COSHEM': 'COSHEM รับเรื่องแล้ว',
+      'วันเวลาแจ้ง COSHEM': '2026-12-01 17:12', 'ช่องทางแจ้ง COSHEM': 'โทรศัพท์', 'หน่วยงาน/ผู้รับเรื่อง COSHEM': 'ชื่อส่วนตัวสมมติ', 'เลขอ้างอิง/หลักฐานตอบรับ COSHEM': 'https://private.example/abc', 'ข้อจำกัด/อันตรายคงเหลือ': '<script>window.__xss=1</script>', 'เวอร์ชันฟอร์ม P-11': 'p11-phase1-2026-12'
     } : null)),
     pad(row('01/12/2026 09:00:00', '2026-11-30', 'บังคับล้อ', 'INC-20261201-090000', 'ข้อความ AI บังคับล้อ (สมมติ)')),
     pad(row('02/12/2026 10:00:00', '2026-12-02', 'อุบัติเหตุทั่วไป', 'INC-20261202-100000', 'วันอื่น ไม่ควรแสดง')),
@@ -133,10 +133,10 @@ run('แถวใหม่: แสดงข้อมูลที่บันท�
   const b = s.boxes[1];
   assert.match(b, /รหัสเหตุการณ์: INC-20261201-173000/);
   assert.match(b, /ผลประเมินเบื้องต้น: เข้าเกณฑ์แจ้งทันที/);
-  assert.match(b, /ข้อมูลสาเหตุ: ยังไม่ทราบ — ยังไม่ใช่ผลสอบสวน/);
-  assert.match(b, /การคืนพื้นที่: คืนพื้นที่แล้ว 2026-12-01 19:00 \/ ยืนยันโดย หัวหน้างานอาคาร \/ เงื่อนไข: ห้ามใช้ปลั๊กจุด A/);
-  assert.match(b, /การแจ้ง COSHEM: แจ้งแล้ว รอตอบรับ \(2026-12-01 17:12 \/ ช่องทาง โทรศัพท์\)/);
-  assert.match(b, /<script>window.__xss=1<\/script>/, 'แสดงเป็นตัวอักษร');
+  assert.match(b, /ข้อมูลสาเหตุ: ยังไม่ทราบ \(ยังไม่ใช่ผลสอบสวน\)/);
+  assert.match(b, /การคืนพื้นที่ \(ตามที่บันทึก\): คืนพื้นที่แล้ว — 1 ธ.ค. 2569 เวลา 19:00 น. \/ หน่วยงาน\/บทบาทผู้ยืนยัน: หัวหน้างาน \/ เงื่อนไข: เปิดใช้บางส่วน \(ไม่ใช่หลักฐานยืนยันการปิดงาน\)/);
+  assert.match(b, /ผู้รายงานระบุว่า COSHEM รับเรื่องแล้ว — 1 ธ.ค. 2569 เวลา 17:12 น. \/ ช่องทาง: โทรศัพท์ — ให้ตรวจหลักฐานตอบรับในระบบจำกัดสิทธิ์/);
+  assert.doesNotMatch(b, /window\.__xss|ชื่อส่วนตัวสมมติ|private\.example/);
   assert.equal(s.xss, 0);
   assert.ok(!s.items[1].includes('เข้าเกณฑ์แจ้งทันที'), 'ข้อความ AI ไม่ถูกแก้');
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'pdf-after.png'), fullPage: true });
@@ -153,12 +153,12 @@ run('วันที่เกิดเหตุต่างจากวันท
   await ctx.close();
 }, { p11Only: true });
 
-run('วันที่ไม่มีเหตุ: แสดง "เหตุการณ์ปกติ" และไม่มีกล่อง P-11', async () => {
+run('วันที่ไม่พบรายการ: ไม่สรุปว่าไม่มีเหตุ และไม่มีกล่อง P-11', async () => {
   const { ctx, page } = await openPdf({ withNewCols: true });
   await page.evaluate(() => { document.getElementById('datePicker').value = '2026-12-03'; updateReport(); });
   await page.waitForTimeout(200);
   const s = await snapshot(page);
-  assert.equal(s.intro, 'เหตุการณ์ปกติ');
+  assert.equal(s.intro, EXPECT_P11 ? 'ไม่พบรายการที่บันทึกในวันที่เลือก' : 'เหตุการณ์ปกติ');
   assert.equal(s.boxes.length, 0);
   await ctx.close();
 });
