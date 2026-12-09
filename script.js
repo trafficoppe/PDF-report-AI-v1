@@ -1,6 +1,7 @@
 let incidentsData = [];
 let incidentDataReady = false;
 let reportDateReady = false;
+let reportRevision = 0;
 let scheduleData = [];
 let officerMap = {}; 
 
@@ -17,7 +18,7 @@ function convertDriveUrl(url) {
 }
 
 async function fetchReportCsv(url, skipEmptyLines = false) {
-  const res = await fetch(url);
+  const res = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error('csv-http');
   const body = await res.text();
   if (!body.trim() || /^\s*</.test(body)) throw new Error('csv-format');
@@ -42,8 +43,8 @@ async function loadData() {
   try {
     const [rows, shifts, people] = await Promise.all([
       fetchReportCsv(INCIDENT_URL, 'greedy'),
-      fetchReportCsv(SCHEDULE_URL),
-      fetchReportCsv(OFFICER_URL)
+      fetchReportCsv(SCHEDULE_URL).catch(() => null),
+      fetchReportCsv(OFFICER_URL).catch(() => [])
     ]);
     const headers = rows[0] || [];
     if (cleanStr(headers[0]) !== 'วันเวลาที่บันทึก' ||
@@ -123,8 +124,9 @@ function isSameDateObj(d1, d2) {
 
 function setInitialDatePickerDate() {
   const picker = document.getElementById('datePicker');
+  if (picker.value) return updateReport();
   
-  for (let i = 0; i < scheduleData.length; i++) {
+  for (let i = 0; i < (scheduleData || []).length; i++) {
     let row = scheduleData[i];
     if (!row || !row[0]) continue;
     let parsed = parseDateString(row[0]);
@@ -137,46 +139,67 @@ function setInitialDatePickerDate() {
     }
   }
   
+  if (!picker.value) {
+    const dates = incidentsData.slice(1).map(row => toPickerValue(parseDateString(row[0]))).filter(Boolean).sort();
+    picker.value = dates.at(-1) || new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  }
   updateReport();
 }
 
-function updateReport() {
+function toPickerValue(date) {
+  if (!date) return '';
+  return [date.year, String(date.month).padStart(2, '0'), String(date.day).padStart(2, '0')].join('-');
+}
+
+function setTableStatus(id, message) {
+  const body = document.getElementById(id);
+  body.replaceChildren();
+  if (!message) return;
+  const row = body.insertRow();
+  const cell = row.insertCell();
+  cell.colSpan = body.closest('table').tHead.rows[0].cells.length;
+  cell.style.textAlign = 'center';
+  cell.textContent = message;
+}
+
+async function updateReport() {
+  const revision = ++reportRevision;
+  const current = () => revision === reportRevision;
   reportDateReady = false;
   syncReportPrintButton();
   if (!incidentDataReady) return;
-  const picker = document.getElementById('datePicker');
-  if (!picker.value) return;
 
-  const selectedDateObj = parseDateString(picker.value);
-  if (!selectedDateObj) return;
+  const date = parseDateString(document.getElementById('datePicker').value);
+  const setText = (id, value) => { document.getElementById(id).innerText = value; };
+  document.getElementById('incidentSummaryList').replaceChildren();
+  document.getElementById('incidentDetailList').replaceChildren();
+  document.getElementById('incidentDetailSection').style.display = 'none';
+  setText('incidentAiNotice', '');
+  setText('incidentIntroText', '');
+  setTableStatus('shiftTableBody', '');
+  setTableStatus('guardTableBody', '');
+  clearTrafficCharts(date ? 'กำลังโหลดข้อมูลสถิติจราจร…' : '');
 
-  let scheduleRowIndex = -1;
-  for (let i = 0; i < scheduleData.length; i++) {
-    let row = scheduleData[i];
-    if (!row || !row[0]) continue;
-    let parsedRowDate = parseDateString(row[0]);
-    if (isSameDateObj(parsedRowDate, selectedDateObj)) {
-      scheduleRowIndex = i;
-      break;
-    }
-  }
+  const formattedDate = formatThaiDateFromObj(date);
+  setText('docSubject', formattedDate ? 'รายงานเหตุการณ์ วันที่ ' + formattedDate : 'รายงานเหตุการณ์');
+  setText('reportDateText', formattedDate || '…');
+  if (!date) return;
 
-  if (scheduleRowIndex === -1) {
-    document.getElementById('shiftTableBody').innerHTML = '<tr><td colspan="3" style="text-align:center; color:red; padding:15px;">ไม่พบข้อมูลตารางเวรในวันที่เลือก</td></tr>';
-    document.getElementById('incidentIntroText').innerText = "ไม่พบข้อมูล";
-    document.getElementById('incidentSummaryList').innerHTML = "";
-    // เปลี่ยนจาก page2 เป็น incidentDetailSection
-    document.getElementById('incidentDetailSection').style.display = 'none'; 
-    return;
-  }
+  const scheduleRowIndex = (scheduleData || []).findIndex(row => isSameDateObj(parseDateString(row?.[0]), date));
+  if (scheduleRowIndex >= 0) renderShiftTable(scheduleRowIndex);
+  else setTableStatus('shiftTableBody', scheduleData ? 'ไม่พบข้อมูลตารางเวรในวันที่เลือก' : 'โหลดข้อมูลตารางเวรไม่สำเร็จ');
+  renderIncidentSummary(date);
 
-  const formattedDate = formatThaiDateFromObj(selectedDateObj);
-
-  document.getElementById('docSubject').innerText = "รายงานเหตุการณ์ วันที่ " + formattedDate;
-  document.getElementById('reportDateText').innerText = formattedDate;
-
-  renderShiftTable(scheduleRowIndex);
-  renderIncidentSummary(selectedDateObj);
+  setTableStatus('guardTableBody', 'กำลังโหลดจำนวน รปภ. เอกชน…');
+  await Promise.all([
+    fetchGuardData(date, current).catch(() => {
+      if (current()) setTableStatus('guardTableBody', 'โหลดข้อมูล รปภ. เอกชนไม่สำเร็จ');
+    }),
+    fetchTrafficData(date, current).catch(() => {
+      if (current()) clearTrafficCharts('โหลดข้อมูลสถิติจราจรไม่สำเร็จ');
+    })
+  ]);
+  if (!current()) return;
   reportDateReady = true;
   syncReportPrintButton();
 }
@@ -358,7 +381,7 @@ function renderIncidentSummary(targetDateObj) {
   summaryDiv.innerHTML = '';
   detailList.innerHTML = '';
 
-  let incidentCounts = {};
+  let incidentCounts = Object.create(null);
   let matchedRows = [];
 
   for (let i = 1; i < incidentsData.length; i++) {
@@ -384,46 +407,51 @@ function renderIncidentSummary(targetDateObj) {
   let counter = 1;
   for (const [type, count] of Object.entries(incidentCounts)) {
     let p = document.createElement('p');
-    p.innerHTML = `${counter}. ${type} <span style="display:inline-block; width: 50px; text-align:right;">${count} ครั้ง</span>`;
+    p.textContent = `${counter}. ${type} `;
+    const countSpan = p.appendChild(document.createElement('span'));
+    countSpan.style.cssText = 'display:inline-block; width:50px; text-align:right';
+    countSpan.textContent = `${count} ครั้ง`;
     summaryDiv.appendChild(p);
     counter++;
   }
 
-  detailSection.style.display = 'block'; // แสดงบล็อกรายละเอียดเมื่อมีข้อมูล
-  
-  matchedRows.forEach((row, idx) => {
-    let rawImgUrl = row[30] ? row[30].trim() : '';
-    let imgUrl = convertDriveUrl(rawImgUrl);
-    let reportText = row[33] ? cleanStr(row[33]) : 'ไม่มีข้อมูลสรุปเหตุการณ์';
-
-    let itemDiv = document.createElement('div');
-    itemDiv.className = 'incident-detail-item';
-
-    let imgElementHtml = imgUrl 
-      ? `<img src="${imgUrl}" alt="รูปภาพเหตุการณ์" onerror="this.onerror=null; this.src='https://via.placeholder.com/400x300?text=ไม่สามารถโหลดรูปภาพได้';">`
-      : `<div style="padding: 40px; background: #eee; color: #777; border-radius: 4px; text-align:center;">ไม่มีรูปภาพประกอบ</div>`;
-
-    itemDiv.innerHTML = `
-      <div class="incident-detail-left">
-        ${imgElementHtml}
-      </div>
-      <div class="incident-detail-right">
-        <div style="text-indent: 2.5cm; margin-top: 0;">${reportText}</div>
-      </div>
-    `;
-
-    detailList.appendChild(itemDiv);
-    // ใช้แถวเดียวกับที่เพิ่งแสดงในรายงานเดิม ไม่จับคู่ด้วยการนับ DOM
-    try {
-      if (typeof window.createP11RecordedBox === 'function') {
-        const recordedBox = window.createP11RecordedBox(row, incidentsData[0]);
-        if (recordedBox) detailList.appendChild(recordedBox);
-      }
-    } catch (_) {
-      console.warn('P11 report details unavailable');
+  let missing = 0;
+  for (const row of matchedRows) {
+    const reportText = cleanStr(row[33] || '');
+    if (!reportText || /^แจ้งเตือนจาก\s*AI\s*[:：]/i.test(reportText)) {
+      missing++;
+      continue;
     }
-  });
+
+    const item = document.createElement('div');
+    item.className = 'incident-detail-item';
+    const left = item.appendChild(document.createElement('div'));
+    left.className = 'incident-detail-left';
+    const right = item.appendChild(document.createElement('div'));
+    right.className = 'incident-detail-right';
+    const paragraph = right.appendChild(document.createElement('div'));
+    paragraph.style.cssText = 'text-indent: 2.5cm; margin-top: 0';
+    paragraph.textContent = reportText;
+
+    const showPlaceholder = () => {
+      left.replaceChildren();
+      const placeholder = left.appendChild(document.createElement('div'));
+      placeholder.style.cssText = 'padding: 40px; background: #eee; color: #777; border-radius: 4px; text-align: center';
+      placeholder.textContent = 'ไม่มีรูปภาพประกอบ';
+    };
+    const imgUrl = convertDriveUrl((row[30] || '').trim());
+    if (/^https?:\/\//i.test(imgUrl)) {
+      const img = left.appendChild(document.createElement('img'));
+      img.alt = 'รูปภาพเหตุการณ์';
+      img.addEventListener('error', showPlaceholder, { once: true });
+      img.src = imgUrl;
+    } else showPlaceholder();
+    detailList.appendChild(item);
+  }
+  detailSection.style.display = matchedRows.length > missing ? 'block' : 'none';
+  document.getElementById('incidentAiNotice').innerText = missing ? `ยังไม่มีข้อความสรุปรายงานสำหรับ ${missing} รายการ จึงไม่แสดงในส่วนรายละเอียด` : '';
 }
+
 
 function formatThaiDateFromObj(dateObj) {
   if (!dateObj) return "";
@@ -451,91 +479,29 @@ const guardTargets = {
   "หอพักนักศึกษา": { day: 13, night: 11, label: "หอพักนักศึกษา" }
 };
 
-// 1. เก็บฟังก์ชัน updateReport เดิมเอาไว้ในตัวแปร
-const originalUpdateReport = updateReport;
+async function fetchGuardData(date, current) {
+  const [headers, ...rows] = await fetchReportCsv(GUARD_DATA_CSV_URL, 'greedy');
+  const required = ['วันที่ปฏิบัติงาน', 'สัญญาจ้าง (พื้นที่)', 'ผลัดการทำงาน'];
+  const [dateCol, unitCol, shiftCol] = required.map(name => (headers || []).findIndex(header => cleanStr(header) === name));
+  if ([dateCol, unitCol, shiftCol].includes(-1)) throw new Error('guard-csv-schema');
+  if (!current()) return;
 
-// 2. เขียนทับฟังก์ชัน updateReport ใหม่ เพื่อให้ดึงข้อมูลใหม่ต่อจากการทำงานเดิม
-updateReport = function() {
-  // รันโค้ดเก่าของคุณทั้งหมดก่อน
-  originalUpdateReport(); 
-  
-  // รันโค้ดใหม่ (ดึงข้อมูล รปภ.เอกชน)
-  const picker = document.getElementById('datePicker');
-  if (picker && picker.value) {
-    const selectedDateObj = parseDateString(picker.value);
-    if (selectedDateObj) {
-      fetchGuardData(selectedDateObj);
-    }
+  const matched = rows.filter(row => isSameDateObj(parseDateString(row[dateCol]), date));
+  if (!matched.length) {
+    setTableStatus('guardTableBody', 'ไม่พบข้อมูล รปภ. เอกชนในวันที่เลือก');
+    return;
   }
-};
-
-// 3. ฟังก์ชันดึงและคำนวณข้อมูลจากชีทรายชื่อ รปภ.
-function fetchGuardData(selectedDateObj) {
-  Papa.parse(GUARD_DATA_CSV_URL, {
-    download: true,
-    header: true,
-    complete: function(results) {
-      const data = results.data;
-      
-      let dailyCounts = {
-        "ส่วนกลาง": { day: 0, night: 0 },
-        "ศูนย์การเรียนรู้มหิดล": { day: 0, night: 0 },
-        "มหิดลสิทธาคาร": { day: 0, night: 0 },
-        "อาคารสิริวิทยา": { day: 0, night: 0 },
-        "โครงการจัดตั้งสถาบันอุทยานธรรมชาติวิทยาสิรีรุกขชาติ": { day: 0, night: 0 },
-        "หอพักนักศึกษา": { day: 0, night: 0 }
-      };
-
-      data.forEach(row => {
-        // ใช้ฟังก์ชัน parseDateString เดิมของคุณแปลงวันที่ในแต่ละแถว
-        const rowDateObj = parseDateString(row["วันที่ปฏิบัติงาน"]); 
-        
-        // ใช้ฟังก์ชัน isSameDateObj เดิมของคุณเทียบวันที่ให้ตรงกัน
-        if (isSameDateObj(rowDateObj, selectedDateObj)) {
-          const unit = cleanStr(row["สัญญาจ้าง (พื้นที่)"]);
-          const shift = cleanStr(row["ผลัดการทำงาน"]);
-
-          if (dailyCounts[unit]) {
-            if (shift === "เช้า" || shift === "กลางวัน") {
-              dailyCounts[unit].day += 1;
-            } else if (shift === "กลางคืน") {
-              dailyCounts[unit].night += 1;
-            }
-          }
-        }
-      });
-
-      renderGuardTable(dailyCounts);
-    }
-  });
+  const counts = Object.fromEntries(Object.keys(guardTargets).map(unit => [unit, { day: 0, night: 0 }]));
+  for (const row of matched) {
+    const unit = cleanStr(row[unitCol]);
+    const shift = cleanStr(row[shiftCol]);
+    if (!Object.hasOwn(counts, unit)) continue;
+    if (shift === 'เช้า' || shift === 'กลางวัน') counts[unit].day++;
+    if (shift === 'กลางคืน') counts[unit].night++;
+  }
+  renderGuardTable(counts);
 }
 
-// 4. ฟังก์ชันแสดงผลตาราง รปภ.เอกชน
-function renderGuardTable(dailyCounts) {
-  const tbody = document.getElementById("guardTableBody");
-  if (!tbody) return;
-  
-  tbody.innerHTML = ""; // ล้างค่าตารางเดิม
-
-  for (const [unit, target] of Object.entries(guardTargets)) {
-    const actual = dailyCounts[unit];
-    const totalActual = actual.day + actual.night;
-    
-    // ตรวจสอบความครบถ้วน
-    const isComplete = (actual.day >= target.day && actual.night >= target.night);
-    const statusText = isComplete ? "ครบ" : "ไม่ครบ";
-
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td style="text-align: left; font-size: 16pt !important;">${target.label}</td>
-      <td style="font-size: 16pt !important;">${actual.day}</td>
-      <td style="font-size: 16pt !important;">${actual.night}</td>
-      <td style="font-size: 16pt !important;">${totalActual}</td>
-      <td style="font-size: 16pt !important;">${statusText}</td>
-    `;
-    tbody.appendChild(tr);
-  }
-}
 // =====================================================================
 // ส่วนที่เพิ่มใหม่ 2: ทำให้ทุกตารางสามารถคลิกเพื่อพิมพ์/ลบ/แก้ไขข้อความได้
 // =====================================================================
@@ -684,72 +650,38 @@ function renderGuardTable(dailyCounts) {
 // ส่วนที่เพิ่มใหม่ 4: ดึงข้อมูลการจราจรและวาดกราฟ (อัปเดตแก้บัคกราฟไม่ขึ้น)
 // =====================================================================
 
-const originalUpdateReportWithGuardAndTraffic = updateReport;
-
-updateReport = function() {
-  originalUpdateReportWithGuardAndTraffic(); 
-  
-  const picker = document.getElementById('datePicker');
-  if (picker && picker.value) {
-    const selectedDateObj = parseDateString(picker.value);
-    if (selectedDateObj) {
-      fetchTrafficData(selectedDateObj);
-    }
-  }
-};
-
-function fetchTrafficData(selectedDateObj) {
-  Papa.parse(TRAFFIC_URL, {
-    download: true,
-    header: false, 
-    complete: function(results) {
-      const data = results.data;
-      let foundLatestRow = null;
-      
-      // ค้นหาข้อมูลจากล่างขึ้นบน (เอาแถวล่าสุดของวันที่เลือก)
-      for (let i = data.length - 1; i >= 1; i--) {
-        let row = data[i];
-        if (row && row[0]) {
-          let rowDateObj = parseDateString(row[0]); // คอลัมน์ A คือวันที่
-          if (isSameDateObj(rowDateObj, selectedDateObj)) {
-            foundLatestRow = row;
-            break; 
-          }
-        }
-      }
-
-      // โครงสร้างตัวเลขเริ่มต้น (เป็น 0 ทั้งหมด)
-      let td = {
-        car: [0,0,0,0,0],
-        moto: [0,0,0,0,0],
-        nohelm: [0,0,0,0,0]
-      };
-
-      // ถ้าเจอข้อมูลของวันนั้น ให้อัปเดตตัวเลข
-      if (foundLatestRow) {
-        td.car = [
-          (parseInt(foundLatestRow[2]) || 0), (parseInt(foundLatestRow[3]) || 0), (parseInt(foundLatestRow[4]) || 0), (parseInt(foundLatestRow[5]) || 0), (parseInt(foundLatestRow[6]) || 0)
-        ];
-        td.moto = [
-          (parseInt(foundLatestRow[7]) || 0), (parseInt(foundLatestRow[8]) || 0), (parseInt(foundLatestRow[9]) || 0), (parseInt(foundLatestRow[10]) || 0), (parseInt(foundLatestRow[11]) || 0)
-        ];
-        td.nohelm = [
-          (parseInt(foundLatestRow[12]) || 0), (parseInt(foundLatestRow[13]) || 0), (parseInt(foundLatestRow[14]) || 0), (parseInt(foundLatestRow[15]) || 0), (parseInt(foundLatestRow[16]) || 0)
-        ];
-      }
-
-      // ส่งข้อมูลไปวาดกราฟ
-      renderTrafficCharts(td);
-    },
-    error: function(err) {
-      console.error("เกิดข้อผิดพลาดในการดึงข้อมูลจราจร: ", err);
-    }
-  });
-}
-
-// ตัวแปรเก็บ Instance ของกราฟ
 let vehicleChartInstance = null;
 let helmetChartInstance = null;
+
+function clearTrafficCharts(message) {
+  vehicleChartInstance?.destroy();
+  helmetChartInstance?.destroy();
+  vehicleChartInstance = helmetChartInstance = null;
+  setTrafficChartVisibility(false, message);
+}
+
+function setTrafficChartVisibility(visible, message = '') {
+  for (const id of ['vehicleChart', 'helmetChart']) {
+    document.getElementById(id).parentElement.hidden = !visible;
+  }
+  document.getElementById('trafficDataNotice').textContent = message;
+}
+
+async function fetchTrafficData(date, current) {
+  const [header, ...rows] = await fetchReportCsv(TRAFFIC_URL, 'greedy');
+  if (!header || header.length < 17) throw new Error('traffic-csv-schema');
+  if (!current()) return;
+
+  const latest = rows.findLast(row => isSameDateObj(parseDateString(row[0]), date));
+  if (!latest) {
+    clearTrafficCharts('ไม่พบข้อมูลสถิติจราจรในวันที่เลือก');
+    return;
+  }
+  if (latest.length < 17 || typeof Chart === 'undefined') throw new Error('traffic-chart');
+  const numbers = (a, b) => latest.slice(a, b).map(value => parseInt(value, 10) || 0);
+  setTrafficChartVisibility(true);
+  renderTrafficCharts({ car: numbers(2, 7), moto: numbers(7, 12), nohelm: numbers(12, 17) });
+}
 
 function renderTrafficCharts(td) {
   if (typeof Chart === 'undefined') {

@@ -6,7 +6,6 @@
   
   <link rel="stylesheet" href="shared-page.css">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="p11-pdf.css?v=p11-audit-1">
   
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
   <!-- ต้องมีบรรทัดนี้สำหรับวาดกราฟครับ -->
@@ -18,6 +17,7 @@
     <label for="datePicker">เลือกวันที่รายงาน: </label>
     <input type="date" id="datePicker" onchange="updateReport()" style="font-family: 'Sarabun'; font-size: 15px; padding: 5px 10px; border-radius: 4px; border: 1px solid #ccc; cursor: pointer;">
     <button onclick="printVerifiedReport()" class="print-btn" disabled>🖨️ พิมพ์ / บันทึกเป็น PDF</button>
+    <div id="incidentAiNotice" role="status"></div>
   </div>
 
   <!-- ================= แผ่นที่ 1 ================= -->
@@ -137,6 +137,7 @@
          ============================================================== -->
     <div class="traffic-summary-section" style="margin-top: 15px; margin-bottom: 15px;">
       
+      <div id="trafficDataNotice" role="status"></div>
       <!-- หัวข้อที่ 1: ชิดซ้าย -->
       <div style="font-weight: bold; font-size: 16pt; margin-bottom: 5px; text-align: left;">กราฟแสดงจำนวนรถเข้า</div>
       <div style="width: 100%; max-width: 700px; box-sizing: border-box; height: 220px; margin: 0 auto 20px auto; background: #fff; padding: 10px 15px; border: 1px solid #000; border-radius: 0; page-break-inside: avoid;">
@@ -178,35 +179,7 @@
 
   </div> <!-- สิ้นสุดแผ่นที่ 1 -->
 
-  <!-- ================= แผ่นที่ 2 (รายละเอียดเหตุการณ์) ================= -->
-  <div class="page page-break" id="page2" style="display: none;">
-    <div style="font-weight: bold; font-size: 16pt; margin-bottom: 20px;">
-      รายละเอียดรายงานเหตุการณ์
-    </div>
-    <div id="incidentDetailList">
-    </div>
-
-    <!-- ส่วนท้ายของรายงาน (ลายเซ็น) -->
-    <div class="closing-section">
-      <p class="closing-text">จึงเรียนมาเพื่อโปรดทราบ</p>
-      
-      <div class="signature-area">
-        <div class="signature-block">
-          <p>(นายยุทธภูมิ ญานเพิ่ม)</p>
-          <p>หัวหน้างานจราจรและความปลอดภัย</p>
-        </div>
-        
-        <div class="signature-block">
-          <p>(นายพุฒิเศรษฐ์ ตันติเมฆิน)</p>
-          <p>ผู้อำนวยการกองกายภาพและสิ่งแวดล้อม</p>
-        </div>
-      </div>
-    </div>
-
-  </div> <!-- สิ้นสุดแผ่นที่ 2 -->
-
   <script src="config.js"></script>
-  <script src="script.js?v=p11-audit-1"></script>
-  <script src="p11-pdf.js?v=p11-audit-1"></script>
+  <script src="script.js?v=20261209-daily-date-1"></script>
 </body>
 </html>
