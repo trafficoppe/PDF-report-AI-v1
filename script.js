@@ -3,6 +3,7 @@ let incidentDataReady = false;
 let reportDateReady = false;
 let reportRevision = 0;
 let scheduleData = [];
+let archivedScheduleRequest = null;
 let officerMap = {}; 
 
 const cleanStr = (str) => str ? str.replace(/\s+/g, ' ').trim() : '';
@@ -185,13 +186,13 @@ async function updateReport() {
   setText('reportDateText', formattedDate || '…');
   if (!date) return;
 
-  const scheduleRowIndex = (scheduleData || []).findIndex(row => isSameDateObj(parseDateString(row?.[0]), date));
-  if (scheduleRowIndex >= 0) renderShiftTable(scheduleRowIndex);
-  else setTableStatus('shiftTableBody', scheduleData ? 'ไม่พบข้อมูลตารางเวรในวันที่เลือก' : 'โหลดข้อมูลตารางเวรไม่สำเร็จ');
   renderIncidentSummary(date);
 
   setTableStatus('guardTableBody', 'กำลังโหลดจำนวน รปภ. เอกชน…');
   await Promise.all([
+    renderSelectedSchedule(date, current).catch(() => {
+      if (current()) setTableStatus('shiftTableBody', 'โหลดข้อมูลตารางเวรไม่สำเร็จ');
+    }),
     fetchGuardData(date, current).catch(() => {
       if (current()) setTableStatus('guardTableBody', 'โหลดข้อมูล รปภ. เอกชนไม่สำเร็จ');
     }),
@@ -205,14 +206,60 @@ async function updateReport() {
 }
 
 
-function renderShiftTable(rowIndex) {
-  const row = scheduleData[rowIndex];
+function getArchivedSchedule() {
+  if (!archivedScheduleRequest) {
+    const url = new URL(SCHEDULE_URL);
+    url.searchParams.set('gid', '2026111901');
+    // Keep empty rows: group membership is stored at a fixed offset from each title.
+    archivedScheduleRequest = fetchReportCsv(url).catch(error => {
+      archivedScheduleRequest = null;
+      throw error;
+    });
+  }
+  return archivedScheduleRequest;
+}
+
+function findArchivedRoster(rows, date) {
+  const titles = rows.flatMap((row, i) => cleanStr(row?.[0]).startsWith('ตารางเวรประจำเดือน') ? [i] : []);
+  const matches = [];
+  for (let j = 0; j < titles.length; j++) {
+    // Expected block is a copy of columns A:F of the original monthly tab.
+    // The title is row 2 and the staff names are rows 5–8.
+    const start = titles[j] - 1;
+    const end = titles[j + 1] ?? rows.length;
+    if (start < 0 || cleanStr(rows[start + 3]?.[1]) !== 'ผลัด 1' ||
+        cleanStr(rows[start + 3]?.[5]) !== 'จราจร') continue;
+    const block = rows.slice(start, end);
+    for (let i = 12; i < block.length; i++) {
+      if (isSameDateObj(parseDateString(block[i]?.[0]), date)) matches.push({ block, i });
+    }
+  }
+  if (matches.length > 1) throw new Error('archive-duplicate-date');
+  return matches[0] || null;
+}
+
+async function renderSelectedSchedule(date, current) {
+  const index = (scheduleData || []).findIndex(row => isSameDateObj(parseDateString(row?.[0]), date));
+  if (index >= 0) {
+    renderShiftTable(index, scheduleData);
+    return;
+  }
+  setTableStatus('shiftTableBody', 'กำลังค้นตารางเวรย้อนหลัง…');
+  const rows = await getArchivedSchedule();
+  if (!current()) return;
+  const match = findArchivedRoster(rows, date);
+  if (match) renderShiftTable(match.i, match.block, true);
+  else setTableStatus('shiftTableBody', scheduleData ? 'ไม่พบข้อมูลตารางเวรในวันที่เลือก' : 'โหลดตารางเวรปัจจุบันไม่สำเร็จ และไม่พบวันที่นี้ในตารางย้อนหลัง');
+}
+
+function renderShiftTable(rowIndex, monthlyRows, archived = false) {
+  const row = monthlyRows[rowIndex];
   
   const getNamesFromCol = (colIdx) => {
     let names = [];
     for (let r = 4; r <= 7; r++) { 
-      if (scheduleData[r] && scheduleData[r][colIdx]) {
-        let name = cleanStr(scheduleData[r][colIdx]);
+      if (monthlyRows[r] && monthlyRows[r][colIdx]) {
+        let name = cleanStr(monthlyRows[r][colIdx]);
         if (name && (officerMap[name] || name.startsWith("นาย") || name.startsWith("นาง"))) {
           names.push(name);
         }
@@ -229,7 +276,8 @@ function renderShiftTable(rowIndex) {
     "จราจร":  getNamesFromCol(5) 
   };
 
-  let morningGroup = [], afternoonGroup = [], nightGroup = [], trafficGroup = groups["จราจร"];
+  let morningGroup = [], afternoonGroup = [], nightGroup = [];
+  const trafficGroup = archived && cleanStr(row[5]) === 'พักกะ' ? [] : groups["จราจร"];
   
   for (let col = 1; col <= 4; col++) {
     let shiftType = cleanStr(row[col]);
@@ -491,13 +539,13 @@ async function fetchGuardData(date, current) {
     setTableStatus('guardTableBody', 'ไม่พบข้อมูล รปภ. เอกชนในวันที่เลือก');
     return;
   }
-  const counts = Object.fromEntries(Object.keys(guardTargets).map(unit => [unit, { day: 0, night: 0 }]));
+  const counts = Object.fromEntries(Object.keys(guardTargets).map(unit => [unit, { day: null, night: null }]));
   for (const row of matched) {
     const unit = cleanStr(row[unitCol]);
     const shift = cleanStr(row[shiftCol]);
     if (!Object.hasOwn(counts, unit)) continue;
-    if (shift === 'เช้า' || shift === 'กลางวัน') counts[unit].day++;
-    if (shift === 'กลางคืน') counts[unit].night++;
+    if (shift === 'เช้า' || shift === 'กลางวัน') counts[unit].day = (counts[unit].day ?? 0) + 1;
+    if (shift === 'กลางคืน' || shift === 'ดึก') counts[unit].night = (counts[unit].night ?? 0) + 1;
   }
   renderGuardTable(counts);
 }
@@ -576,11 +624,11 @@ function renderGuardTable(dailyCounts) {
 
     const tdDay = document.createElement("td");
     tdDay.style.cssText = "font-size: 16pt !important; text-align: center;";
-    tdDay.innerText = actual.day;
+    tdDay.innerText = actual.day ?? '—';
 
     const tdNight = document.createElement("td");
     tdNight.style.cssText = "font-size: 16pt !important; text-align: center;";
-    tdNight.innerText = actual.night;
+    tdNight.innerText = actual.night ?? '—';
 
     const tdTotal = document.createElement("td");
     tdTotal.style.cssText = "font-size: 16pt !important; text-align: center; font-weight: bold;";
@@ -602,11 +650,24 @@ function renderGuardTable(dailyCounts) {
 
     // --- ฟังก์ชันคำนวณยอดและสถานะ (จะถูกเรียกใช้ตอนโหลด และ ตอนพิมพ์แก้เลข) ---
     const calculateAndUpdate = () => {
-        // ดึงตัวเลขล่าสุดจากช่อง ถ้าพิมพ์ตัวหนังสือแปลกๆ มาให้มองเป็น 0
-        let currentDay = parseInt(tdDay.innerText) || 0;
-        let currentNight = parseInt(tdNight.innerText) || 0;
-        
-        // คำนวณรวม
+        const readCount = cell => {
+          const value = cell.innerText.trim();
+          const n = Number(value);
+          return /^\d+$/.test(value) && Number.isSafeInteger(n) ? n : null;
+        };
+        const currentDay = readCount(tdDay);
+        const currentNight = readCount(tdNight);
+        if (currentDay === null || currentNight === null) {
+          const bothMissing = currentDay === null && currentNight === null;
+          tdTotal.innerText = '—';
+          tdStatus.innerText = bothMissing ? 'ไม่พบข้อมูลการลงเวร' : 'ข้อมูลไม่ครบ';
+          tdStatus.style.color = '#555';
+          tdNote.innerText = bothMissing ? 'ไม่พบข้อมูลทั้งสองผลัด' :
+            currentDay === null ? 'ไม่พบข้อมูลผลัดกลางวัน' : 'ไม่พบข้อมูลผลัดกลางคืน';
+          tdNote.style.color = '#555';
+          return;
+        }
+
         tdTotal.innerText = currentDay + currentNight;
 
         // เช็คส่วนขาด
